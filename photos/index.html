@@ -134,14 +134,25 @@
 
     .albums {
       display: flex;
-      flex-wrap: wrap;
-      gap: 18px;
+      flex-direction: column;
+      gap: 10px;
       margin-top: 20px;
       font-size: 14px;
     }
 
     .albums:empty {
       display: none;
+    }
+
+    .album-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+
+    .album-row--sub {
+      font-size: 13px;
+      gap: 16px;
     }
 
     .album-btn {
@@ -409,7 +420,7 @@
     <header>
       <h1>Photos</h1>
       <p class="intro">Here are some pictures I've taken. Since I spend so much of my time with computers, looking through a camera is a nice way to spend some time in the world of humans. Also, optics, cameras, and photographic emulsions are pretty cool too. <a class="home-link" href="/">Me <span aria-hidden="true">↗</span></a></p>
-      <div class="albums" id="albums" role="tablist" aria-label="Albums"></div>
+      <div class="albums" id="albums" aria-label="Albums"></div>
     </header>
 
     <div class="gallery" id="gallery"></div>
@@ -511,32 +522,109 @@
       ].filter(Boolean).join(' · ');
     }
 
-    function renderAlbums() {
-      const names = [...new Set(allPhotos.map((p) => p.album).filter(Boolean))];
-      albumsEl.innerHTML = '';
-      if (names.length < 2) return;
+    function albumSegments(album) {
+      return (album || '').split('/').map((s) => s.trim()).filter(Boolean);
+    }
 
-      const items = [null, ...names];
-      items.forEach((name) => {
-        const isActive = activeAlbum === name;
+    function normalizedAlbum(album) {
+      const parts = albumSegments(album);
+      return parts.length ? parts.join('/') : null;
+    }
+
+    function matchesAlbum(photoAlbum, selected) {
+      if (!selected) return true;
+      const norm = normalizedAlbum(photoAlbum);
+      return norm === selected || (norm !== null && norm.startsWith(selected + '/'));
+    }
+
+    function renderAlbumRow(items, selectedValue, isSub) {
+      const row = document.createElement('div');
+      row.className = 'album-row' + (isSub ? ' album-row--sub' : '');
+      row.setAttribute('role', 'tablist');
+      items.forEach(({ label, value }) => {
+        const isActive = selectedValue === value;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.setAttribute('role', 'tab');
         btn.setAttribute('aria-selected', String(isActive));
         btn.className = 'album-btn' + (isActive ? ' active' : '');
-        btn.textContent = name || 'All';
+        btn.textContent = label;
         btn.addEventListener('click', () => {
-          activeAlbum = name;
+          activeAlbum = value;
           renderAlbums();
           renderGallery();
         });
-        albumsEl.appendChild(btn);
+        row.appendChild(btn);
       });
+      albumsEl.appendChild(row);
+    }
+
+    function renderAlbums() {
+      const allAlbums = [...new Set(allPhotos.map((p) => normalizedAlbum(p.album)).filter(Boolean))];
+      albumsEl.innerHTML = '';
+      if (!allAlbums.length) return;
+
+      const topLevel = [...new Set(allAlbums.map((a) => a.split('/')[0]))];
+      const hasAnySubalbums = allAlbums.some((a) => a.includes('/'));
+      if (topLevel.length < 2 && !hasAnySubalbums) return;
+
+      const activeParts = activeAlbum ? activeAlbum.split('/') : [];
+      const topSelected = activeParts.length ? activeParts[0] : null;
+
+      // If there's only one top-level album and it has subalbums, show its subalbums directly.
+      if (topLevel.length === 1 && hasAnySubalbums) {
+        const onlyTop = topLevel[0];
+        const subNames = [...new Set(
+          allAlbums
+            .filter((a) => a.startsWith(onlyTop + '/'))
+            .map((a) => a.slice(onlyTop.length + 1).split('/')[0])
+        )];
+        if (subNames.length >= 2 || allAlbums.includes(onlyTop)) {
+          const selectedSub = activeParts.length >= 2 ? `${onlyTop}/${activeParts[1]}` : null;
+          renderAlbumRow(
+            [{ label: 'All', value: null }, ...subNames.map((s) => ({ label: s, value: `${onlyTop}/${s}` }))],
+            selectedSub,
+            false,
+          );
+        }
+        return;
+      }
+
+      renderAlbumRow(
+        [{ label: 'All', value: null }, ...topLevel.map((name) => ({ label: name, value: name }))],
+        topSelected,
+        false,
+      );
+
+      // Render nested subalbum rows for the active album path.
+      for (let depth = 0; depth < activeParts.length; depth++) {
+        const prefix = activeParts.slice(0, depth + 1).join('/');
+        const childNames = [...new Set(
+          allAlbums
+            .filter((a) => a.startsWith(prefix + '/'))
+            .map((a) => a.slice(prefix.length + 1).split('/')[0])
+        )];
+        const hasDirect = allAlbums.includes(prefix);
+        if (childNames.length < 2 && !(childNames.length === 1 && hasDirect)) {
+          break;
+        }
+        const selectedChild = activeParts.length > depth + 1
+          ? activeParts.slice(0, depth + 2).join('/')
+          : prefix;
+        renderAlbumRow(
+          [
+            { label: 'All', value: prefix },
+            ...childNames.map((name) => ({ label: name, value: `${prefix}/${name}` })),
+          ],
+          selectedChild,
+          true,
+        );
+      }
     }
 
     function renderGallery() {
       visiblePhotos = activeAlbum
-        ? allPhotos.filter((p) => p.album === activeAlbum)
+        ? allPhotos.filter((p) => matchesAlbum(p.album, activeAlbum))
         : allPhotos;
 
       galleryEl.innerHTML = '';
